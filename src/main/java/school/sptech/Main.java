@@ -1,5 +1,6 @@
 package school.sptech;
 
+import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.jdbc.core.BeanPropertyRowMapper;
 import org.springframework.jdbc.core.JdbcTemplate;
 import school.sptech.client.S3Provider;
@@ -13,15 +14,18 @@ import java.io.InputStream;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
+import java.util.Map;
 
 public class Main {
+
+    private static final Integer limiteLinhasPorExec = 2500;
 
     public static void main(String[] args) throws IOException {
 
         DateTimeFormatter formatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
-
         ConexaoBD conexaoBD = new ConexaoBD();
         JdbcTemplate connection = conexaoBD.getConnection();
+        DatabaseLogger databaseLogger = new DatabaseLogger(connection); // agregação agui
         LoggerCron loggerCron = new LoggerCron(connection);
         Integer idEmpresa = 1;
 
@@ -38,9 +42,12 @@ public class Main {
 
         loggerCron.executarLog();
 
-        // ===== Ler o Excel diretamente do S3  =====
+        Integer ultimaLinhaProcessada = buscarUltimaLinhaProcessada(connection, idEmpresa);
+        System.out.println("última linha que foi processada " + ultimaLinhaProcessada);
 
+        // ===== Ler o Excel diretamente do S3  =====
         List<Compra> comprasList;
+        Integer novaUltimaLinhaProcessada;
         try {
             GetObjectRequest getObjectRequest = GetObjectRequest.builder()
                     .bucket(bucketName)
@@ -51,29 +58,40 @@ public class Main {
                     getObjectRequest, ResponseTransformer.toInputStream())) {
 
                 LeitorExcel leitorExcel = new LeitorExcel();
-                comprasList = leitorExcel.extrairCompras(inputStream);
+                LeitorExcel.ResultadoLeituraExcel resultado = leitorExcel.extrairComprasComLimite(inputStream, ultimaLinhaProcessada, limiteLinhasPorExec);
+
+                comprasList = resultado.getCompras();
+                novaUltimaLinhaProcessada = resultado.getUltimaLinhaLida();
             }
 
-            System.out.println("\nCompras sendo extraídas: " + comprasList.size());
-            logBd(connection, null, "Leitura Excel", "INFO",
+            System.out.println("\nCompras sendo extraídas na execução desse lote: " + comprasList.size());
+            logBd(databaseLogger, null, "Leitura Excel", NivelSeveridade.INFO,
                     "Extraídas " + comprasList.size() + " compras do Excel");
 
         } catch (S3Exception e) {
             erro("Erro ao obter arquivo do S3: " + e.getMessage());
-            logBd(connection, null, "Leitura Excel", "ERRO", e.getMessage());
+            logBd(databaseLogger, null, "Leitura Excel", NivelSeveridade.ERROR, e.getMessage());
             return;
         } catch (IOException e) {
             erro("Erro ao ler o Excel: " + e.getMessage());
-            logBd(connection, null, "Leitura Excel", "ERRO", e.getMessage());
+            logBd(databaseLogger, null, "Leitura Excel", NivelSeveridade.ERROR, e.getMessage());
+            return;
+        }
+
+        if(comprasList.isEmpty()) {
+            aviso("Nenhuma compra foi encontrada nesse lote. Pode ser que tenha chegado ao fim do arquivo");
+            notificarResumoFraudesAcumulado(connection, slackLogger, idEmpresa);
+            System.out.println("\nProcesso concluído (não tem mais novas linhas).");
+            System.out.println("===============================================\n");
             return;
         }
 
         // ===== Inserções no banco =====
         for (Compra compra : comprasList) {
-            if (connection.query("SELECT * FROM compra WHERE id_compra = ?",
-                    new BeanPropertyRowMapper<>(Compra.class),
-                    compra.getId_compra()).isEmpty()) {
+            boolean compraNaoExiste = connection.query("SELECT * FROM compra WHERE id_compra = ?", new BeanPropertyRowMapper<>(Compra.class), compra.getId_compra()).isEmpty();
 
+
+            if(compraNaoExiste) {
                 Integer TransactionID = compra.getId_compra();
                 LocalDateTime TransactionDate = LocalDateTime.parse(
                         compra.getData_hora_transacao().substring(0, 19), formatter);
@@ -87,18 +105,22 @@ public class Main {
                         TransactionID, idEmpresa, TransactionDate, Amount, TransactionType, Location, IsFraud);
 
                 sucesso("Compra " + TransactionID + " inserida no banco com sucesso.");
-                logBd(connection, TransactionID, "Inserção de compra", "SUCESSO",
+                logBd(databaseLogger, TransactionID, "Inserção de compra", NivelSeveridade.INFO,
                         "Compra " + TransactionID + " inserida");
             } else {
                 aviso("Compra " + compra.getId_compra() + " já existe no banco.");
-                logBd(connection, compra.getId_compra(), "Verificação de compra", "INFO",
+                logBd(databaseLogger, compra.getId_compra(), "Verificação de compra", NivelSeveridade.INFO,
                         "Compra já existente");
             }
         }
 
+        atualizarUltimaLinhaProcessada(connection, idEmpresa, novaUltimaLinhaProcessada);
+        sucesso("Atualizando a última linha processada para: " + novaUltimaLinhaProcessada);
+
         String sqlAlertas = "SELECT * FROM alerta_personalizado WHERE id_empresa = ? AND ativo = 1";
         List<AlertaPersonalizado> alertas = connection.query(sqlAlertas, new BeanPropertyRowMapper<>(AlertaPersonalizado.class), idEmpresa);
 
+        // parte não está sendo utilizada pq estamos pegando os valores pelo select do notificarResumoFraudesAcumulado()
         int totalFraudesGeral = 0;
         double totalPrejuizoGeral = 0.0;
 
@@ -122,17 +144,43 @@ public class Main {
             }
         }
 
-        slackLogger.notificarResumoFraudes(totalFraudesGeral, totalPrejuizoGeral);
-
+        notificarResumoFraudesAcumulado(connection, slackLogger, idEmpresa);
 
         System.out.println("\nProcesso concluído com sucesso!");
         System.out.println("===============================================\n");
     }
 
+    private static Integer buscarUltimaLinhaProcessada(JdbcTemplate connection, Integer idEmpresa){
+        try{
+            String sql = "SELECT ultima_linha_processada from controle_importacao WHERE id_empresa = ?";
+            Integer valor = connection.queryForObject(sql, Integer.class, idEmpresa);
+            return valor != null ? valor : 0;
+        } catch (EmptyResultDataAccessException e){
+            String insert = "INSERT INTO controle_importacao (id_empresa, ultima_linha_processada) VALUES (?,?)";
+            connection.update(insert, idEmpresa, 0);
+            return 0;
+        }
+    }
 
-    private static void logBd(JdbcTemplate connection, Integer idCompra, String acao, String nivel, String mensagem) {
+    private static void atualizarUltimaLinhaProcessada(JdbcTemplate connection, Integer idEmpresa, Integer novaUltimaLinha){
+        String sql = "UPDATE controle_importacao SET ultima_linha_processada = ? WHERE id_empresa = ?";
+        connection.update(sql, novaUltimaLinha, idEmpresa);
+    }
+
+    private static void notificarResumoFraudesAcumulado(JdbcTemplate connection, SlackLogger slackLogger, Integer idEmpresa){
+        String sqlResumo = "SELECT COUNT(*) AS total_fraudes, COALESCE(SUM(valor_transacao), 0) AS total_prejuizo FROM compra WHERE id_empresa = ? AND fraude = 1";
+
+        Map<String, Object> resumo = connection.queryForMap(sqlResumo, idEmpresa);
+
+        Integer totalFraudes = ((Number) resumo.get("total_fraudes")).intValue();
+        Double totalPrejuizo = ((Number) resumo.get("total_prejuizo")).doubleValue();
+
+        slackLogger.notificarResumoFraudes(totalFraudes, totalPrejuizo);
+    }
+
+    private static void logBd(DatabaseLogger logger, Integer idCompra, String acao, NivelSeveridade nivel, String mensagem) {
         String sql = "INSERT INTO log (id_compra_log, data_hora, acao, nivel_severidade, mensagem) VALUES (?, ?, ?, ?, ?)";
-        connection.update(sql, idCompra, LocalDateTime.now(), acao, nivel, mensagem);
+        logger.getJdbcTemplate().update(sql, idCompra, LocalDateTime.now(), acao, nivel.getCodigo(), mensagem);
     }
 
     private static void sucesso(String msg) {
