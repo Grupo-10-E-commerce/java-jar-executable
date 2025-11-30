@@ -101,6 +101,7 @@ public class AlertaPersonalizado {
         return idAlerta;
     }
 
+    
     public void setIdAlerta(Integer idAlerta) {
         this.idAlerta = idAlerta;
     }

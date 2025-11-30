@@ -32,7 +32,7 @@ public class Main {
         S3Client s3Client = new S3Provider().getS3Client();
         String bucketName = "teste-bucket-sptech";
         final String keyName = "credit_card_fraud_dataset_teste.xlsx";
-        String webhookUrl = "https://hooks.slack.com/services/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";
+        String webhookUrl = "";
 
         SlackLogger slackLogger = new SlackLogger(connection, webhookUrl, idEmpresa);
 
