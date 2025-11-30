@@ -14,7 +14,7 @@ public class ConexaoBD {
 
         BasicDataSource basicDataSource = new BasicDataSource();
 
-        basicDataSource.setUrl("jdbc:mysql://container:porta/Fraux?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC");
+        basicDataSource.setUrl("jdbc:mysql://nome-container:3306/Fraux?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC");
         basicDataSource.setUsername("root");
         basicDataSource.setPassword("urubu100");
 

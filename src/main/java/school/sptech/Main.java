@@ -31,8 +31,8 @@ public class Main {
 
         S3Client s3Client = new S3Provider().getS3Client();
         String bucketName = "teste-bucket-sptech";
-        final String keyName = "credit_card_fraud_dataset.xlsx";
-        String webhookUrl = "url-webhook";
+        final String keyName = "credit_card_fraud_dataset_teste.xlsx";
+        String webhookUrl = "https://hooks.slack.com/services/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";
 
         SlackLogger slackLogger = new SlackLogger(connection, webhookUrl, idEmpresa);
 
@@ -87,32 +87,41 @@ public class Main {
         }
 
         // ===== Inserções no banco =====
+        String sqlInsert = "INSERT IGNORE INTO compra (id_compra, id_empresa, data_hora_transacao, valor_transacao, tipo_transacao, cidade, fraude) VALUES (?, ?, ?, ?, ?, ?, ?)";
+
         for (Compra compra : comprasList) {
-            boolean compraNaoExiste = connection.query("SELECT * FROM compra WHERE id_compra = ?", new BeanPropertyRowMapper<>(Compra.class), compra.getId_compra()).isEmpty();
 
+            Integer transactionID = compra.getId_compra();
+            LocalDateTime transactionDate = LocalDateTime.parse(
+                    compra.getData_hora_transacao().substring(0, 19), formatter);
+            Double amount = compra.getValor_transacao();
+            Integer merchantID = compra.getId_empresa(); // se for usar depois
+            String transactionType = compra.getTipo_transacao();
+            String location = compra.getCidade();
+            Integer isFraud = compra.getFraude();
 
-            if(compraNaoExiste) {
-                Integer TransactionID = compra.getId_compra();
-                LocalDateTime TransactionDate = LocalDateTime.parse(
-                        compra.getData_hora_transacao().substring(0, 19), formatter);
-                Double Amount = compra.getValor_transacao();
-                Integer MerchantID = compra.getId_empresa(); // desconsiderando por enquanto...
-                String TransactionType = compra.getTipo_transacao();
-                String Location = compra.getCidade();
-                Integer IsFraud = compra.getFraude();
+            int linhasAfetadas = connection.update(
+                    sqlInsert,
+                    transactionID,
+                    idEmpresa,
+                    transactionDate,
+                    amount,
+                    transactionType,
+                    location,
+                    isFraud
+            );
 
-                connection.update("INSERT INTO compra (id_compra, id_empresa, data_hora_transacao, valor_transacao, tipo_transacao, cidade, fraude) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                        TransactionID, idEmpresa, TransactionDate, Amount, TransactionType, Location, IsFraud);
-
-                sucesso("Compra " + TransactionID + " inserida no banco com sucesso.");
-                logBd(databaseLogger, TransactionID, "Inserção de compra", NivelSeveridade.INFO,
-                        "Compra " + TransactionID + " inserida");
+            if (linhasAfetadas > 0) {
+                sucesso("Compra " + transactionID + " inserida no banco com sucesso.");
+                logBd(databaseLogger, transactionID, "Inserção de compra", NivelSeveridade.INFO,
+                        "Compra " + transactionID + " inserida");
             } else {
-                aviso("Compra " + compra.getId_compra() + " já existe no banco.");
-                logBd(databaseLogger, compra.getId_compra(), "Verificação de compra", NivelSeveridade.INFO,
+                aviso("Compra " + transactionID + " já existe no banco (INSERT IGNORE).");
+                logBd(databaseLogger, transactionID, "Verificação de compra", NivelSeveridade.INFO,
                         "Compra já existente");
             }
         }
+
 
         atualizarUltimaLinhaProcessada(connection, idEmpresa, novaUltimaLinhaProcessada);
         sucesso("Atualizando a última linha processada para: " + novaUltimaLinhaProcessada);

@@ -16,8 +16,8 @@ public class AlertaPersonalizado {
     private Integer mes;
     private Integer ano;
     private Boolean ativo;
-    private Integer totalFraudes;
-    private Double totalPrejuizo;
+    private int totalFraudes;
+    private int totalPrejuizo;
     private List<Compra> comprasFraudulentas; // agregação
     public AlertaPersonalizado() {
         this.comprasFraudulentas = new ArrayList<>();
@@ -175,6 +175,14 @@ public class AlertaPersonalizado {
 
     public double getTotalPrejuizo() {
         return totalPrejuizo;
+    }
+
+    public void setTotalFraudes(int totalFraudes) {
+        this.totalFraudes = totalFraudes;
+    }
+
+    public void setTotalPrejuizo(int totalPrejuizo) {
+        this.totalPrejuizo = totalPrejuizo;
     }
 
     public List<Compra> getComprasFraudulentas() {
