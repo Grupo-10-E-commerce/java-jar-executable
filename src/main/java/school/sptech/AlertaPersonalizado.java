@@ -194,3 +194,4 @@ public class AlertaPersonalizado {
         this.comprasFraudulentas = comprasFraudulentas;
     }
 }
+}
