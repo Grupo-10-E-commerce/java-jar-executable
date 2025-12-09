@@ -32,9 +32,12 @@ public class Main {
         S3Client s3Client = new S3Provider().getS3Client();
         String bucketName = "teste-bucket-sptech";
         final String keyName = "credit_card_fraud_dataset_teste.xlsx";
-        String webhookUrl = "";
+        String webhookResumoUrl = "";
+        String webhookParamUrl = "";
 
-        SlackLogger slackLogger = new SlackLogger(connection, webhookUrl, idEmpresa);
+
+        SlackLogger slackResumoLogger = new SlackLogger(connection, webhookResumoUrl, idEmpresa);
+        SlackLogger slackParamLogger = new SlackLogger(connection, webhookParamUrl, idEmpresa);
 
         System.out.println("\n===============================================");
         System.out.println("INICIANDO PROCESSO DE SINCRONIZACAO COM O S3");
@@ -80,7 +83,7 @@ public class Main {
 
         if(comprasList.isEmpty()) {
             aviso("Nenhuma compra foi encontrada nesse lote. Pode ser que tenha chegado ao fim do arquivo");
-            notificarResumoFraudesAcumulado(connection, slackLogger, idEmpresa);
+            notificarResumoFraudesAcumulado(connection, slackResumoLogger, idEmpresa);
             System.out.println("\nProcesso concluído (não tem mais novas linhas).");
             System.out.println("===============================================\n");
             return;
@@ -149,11 +152,11 @@ public class Main {
 
         for (AlertaPersonalizado alerta : alertas) {
             if(alerta.getTotalFraudes() > 0) {
-                slackLogger.notificarResumoAlerta(alerta);
+                slackParamLogger.notificarResumoAlerta(alerta);
             }
         }
 
-        notificarResumoFraudesAcumulado(connection, slackLogger, idEmpresa);
+        notificarResumoFraudesAcumulado(connection, slackResumoLogger, idEmpresa);
 
         System.out.println("\nProcesso concluído com sucesso!");
         System.out.println("===============================================\n");
@@ -176,7 +179,7 @@ public class Main {
         connection.update(sql, novaUltimaLinha, idEmpresa);
     }
 
-    private static void notificarResumoFraudesAcumulado(JdbcTemplate connection, SlackLogger slackLogger, Integer idEmpresa){
+    private static void notificarResumoFraudesAcumulado(JdbcTemplate connection, SlackLogger slackResumoLogger, Integer idEmpresa){
         String sqlResumo = "SELECT COUNT(*) AS total_fraudes, COALESCE(SUM(valor_transacao), 0) AS total_prejuizo FROM compra WHERE id_empresa = ? AND fraude = 1";
 
         Map<String, Object> resumo = connection.queryForMap(sqlResumo, idEmpresa);
@@ -184,7 +187,7 @@ public class Main {
         Integer totalFraudes = ((Number) resumo.get("total_fraudes")).intValue();
         Double totalPrejuizo = ((Number) resumo.get("total_prejuizo")).doubleValue();
 
-        slackLogger.notificarResumoFraudes(totalFraudes, totalPrejuizo);
+        slackResumoLogger.notificarResumoFraudes(totalFraudes, totalPrejuizo);
     }
 
     private static void logBd(DatabaseLogger logger, Integer idCompra, String acao, NivelSeveridade nivel, String mensagem) {
